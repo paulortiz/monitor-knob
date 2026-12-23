@@ -23,11 +23,12 @@ final class OSDController {
     }()
     private var hideWork: DispatchWorkItem?
 
-    func show(vcp: VCP, fraction: Double) {
+    /// Shows the HUD on `screen`, or on the first external screen when nil.
+    func show(vcp: VCP, fraction: Double, on target: NSScreen? = nil) {
         model.vcp = vcp
         model.fraction = fraction
 
-        let screen = NSScreen.screens.first(where: { !$0.isBuiltin }) ?? NSScreen.main ?? NSScreen.screens[0]
+        let screen = target ?? NSScreen.screens.first(where: { !$0.isBuiltin }) ?? NSScreen.main ?? NSScreen.screens[0]
         let frame = screen.visibleFrame
         panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.minY + 120))
         panel.alphaValue = 1

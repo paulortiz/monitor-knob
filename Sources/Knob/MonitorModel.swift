@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CoreGraphics
 
 /// UI-facing state for one external display.
 @MainActor
@@ -7,6 +8,8 @@ final class MonitorModel: ObservableObject, Identifiable {
     let id = UUID()
     let name: String
     let ddc: DDCService
+    /// The macOS screen this monitor was matched to, if any.
+    let displayID: CGDirectDisplayID?
 
     @Published private(set) var values: [VCP: Double] = [:]
     @Published private(set) var maxes: [VCP: Double] = [:]
@@ -16,9 +19,10 @@ final class MonitorModel: ObservableObject, Identifiable {
     private var lastWrite = Date.distantPast
     private var volumeBeforeMute: Double?
 
-    init(name: String, ddc: DDCService) {
+    init(name: String, ddc: DDCService, displayID: CGDirectDisplayID?) {
         self.name = name
         self.ddc = ddc
+        self.displayID = displayID
         for vcp in VCP.allCases {
             values[vcp] = 50
             maxes[vcp] = 100

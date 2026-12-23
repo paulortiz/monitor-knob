@@ -17,7 +17,25 @@ Menu bar app that controls an external display's **brightness, contrast and volu
 | Volume up/down    | ⌃⌥⌘ ] / [ |
 | Mute / unmute     | ⌃⌥⌘ \\    |
 
-Hold a shortcut to auto-repeat. Shortcuts apply to every connected external display.
+Hold a shortcut to auto-repeat.
+
+## Multiple monitors
+
+Every external monitor with DDC/CI gets its own sliders in the menu. Shortcuts adjust the monitor
+under the mouse pointer (or all external monitors if the pointer is on the built-in display); you can
+switch to "All external monitors" in Settings.
+
+Monitors are matched to macOS screens by the vendor/model/serial in their EDID. To see the matching:
+
+    ~/Applications/Knob.app/Contents/MacOS/Knob --list-displays
+
+Identical monitors that don't report a serial number can't be told apart and are matched in order.
+
+## Requirements
+
+- Apple Silicon Mac, macOS 14+
+- DDC/CI enabled in the monitor's on-screen menu
+- A direct USB-C/Thunderbolt/DisplayPort/HDMI connection (some docks don't pass DDC; DisplayLink never does)
 
 ## How it works
 

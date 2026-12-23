@@ -14,6 +14,10 @@ final class AppState: ObservableObject {
     @Published var showOSD: Bool {
         didSet { UserDefaults.standard.set(showOSD, forKey: "showOSD") }
     }
+    /// true: shortcuts adjust only the monitor under the mouse pointer. false: every external monitor.
+    @Published var targetMonitorUnderPointer: Bool {
+        didSet { UserDefaults.standard.set(targetMonitorUnderPointer, forKey: "targetMonitorUnderPointer") }
+    }
 
     private var observers: [NSObjectProtocol] = []
     private var rescanWork: DispatchWorkItem?
@@ -22,6 +26,7 @@ final class AppState: ObservableObject {
         let defaults = UserDefaults.standard
         stepPercent = defaults.object(forKey: "stepPercent") as? Int ?? 5
         showOSD = defaults.object(forKey: "showOSD") as? Bool ?? true
+        targetMonitorUnderPointer = defaults.object(forKey: "targetMonitorUnderPointer") as? Bool ?? true
     }
 
     func start() {
@@ -45,27 +50,67 @@ final class AppState: ObservableObject {
 
     func rescan() {
         let services = DDCService.externalServices()
-        let screenNames = NSScreen.screens.filter { !$0.isBuiltin }.map(\.localizedName)
+        var unmatched = NSScreen.screens.filter { !$0.isBuiltin }
+
         monitors = services.enumerated().map { index, ddc in
-            let name: String
-            if services.count == screenNames.count {
-                name = screenNames[index]
-            } else {
-                name = services.count == 1 ? "External Display" : "External Display \(index + 1)"
+            let id = ddc.identity
+            // Match on the EDID vendor/model (and serial when the monitor reports one).
+            // Identical monitors without serials can't be told apart, so those fall back to order.
+            let match = unmatched.firstIndex { screen in
+                let d = screen.displayID
+                return CGDisplayVendorNumber(d) == id.vendor && CGDisplayModelNumber(d) == id.product
+                    && (id.serial == 0 || CGDisplaySerialNumber(d) == id.serial)
             }
-            return MonitorModel(name: name, ddc: ddc)
+            let screen = match.map { unmatched.remove(at: $0) }
+            let name = id.name ?? screen?.localizedName
+                ?? (services.count == 1 ? "External Display" : "External Display \(index + 1)")
+            return MonitorModel(name: name, ddc: ddc, displayID: screen?.displayID)
         }
+        disambiguateNames()
         scanned = true
         refreshValues()
+    }
+
+    /// Two "L27h-4A"s become "L27h-4A (1)" and "L27h-4A (2)".
+    private func disambiguateNames() {
+        let counts = Dictionary(grouping: monitors, by: \.name).mapValues(\.count)
+        var seen: [String: Int] = [:]
+        monitors = monitors.map { m in
+            guard counts[m.name, default: 0] > 1 else { return m }
+            seen[m.name, default: 0] += 1
+            return MonitorModel(name: "\(m.name) (\(seen[m.name]!))", ddc: m.ddc, displayID: m.displayID)
+        }
+    }
+
+    /// The monitors a shortcut should act on.
+    private func hotkeyTargets() -> [MonitorModel] {
+        guard targetMonitorUnderPointer, monitors.count > 1 else { return monitors }
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }),
+              let monitor = monitors.first(where: { $0.displayID == screen.displayID }) else {
+            return monitors // pointer is on the built-in display: adjust all externals
+        }
+        return [monitor]
+    }
+
+    func printDisplays() {
+        rescan()
+        if monitors.isEmpty { print("No DDC-capable external displays found.") }
+        for m in monitors {
+            let id = m.ddc.identity
+            let screen = NSScreen.screens.first { $0.displayID == m.displayID }
+            print("\(m.name): vendor \(id.vendor), model \(id.product), serial \(id.serial) -> "
+                  + (screen.map { "screen \"\($0.localizedName)\" (id \($0.displayID))" } ?? "no matching screen"))
+        }
     }
 
     func refreshValues() {
         monitors.forEach { $0.refresh() }
     }
 
-    /// Hotkey actions apply to every connected external display.
     func perform(_ action: HotkeyAction) {
-        guard let first = monitors.first else {
+        let targets = hotkeyTargets()
+        guard let first = targets.first else {
             NSSound.beep()
             return
         }
@@ -75,7 +120,7 @@ final class AppState: ObservableObject {
         case .contrastUp, .contrastDown: vcp = .contrast
         case .volumeUp, .volumeDown, .volumeMute: vcp = .volume
         }
-        for monitor in monitors {
+        for monitor in targets {
             switch action {
             case .volumeMute: monitor.toggleMute()
             case .brightnessUp, .contrastUp, .volumeUp: monitor.step(vcp, percent: stepPercent)
@@ -83,7 +128,8 @@ final class AppState: ObservableObject {
             }
         }
         if showOSD {
-            OSDController.shared.show(vcp: vcp, fraction: first.fraction(vcp))
+            let screen = NSScreen.screens.first { $0.displayID == first.displayID }
+            OSDController.shared.show(vcp: vcp, fraction: first.fraction(vcp), on: targets.count == 1 ? screen : nil)
         }
     }
 }

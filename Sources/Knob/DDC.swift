@@ -29,11 +29,20 @@ enum VCP: UInt8, CaseIterable {
     }
 }
 
+/// What the display reports about itself (from its EDID, as parsed by macOS).
+struct DisplayIdentity {
+    var name: String?
+    var vendor: UInt32 = 0   // matches CGDisplayVendorNumber
+    var product: UInt32 = 0  // matches CGDisplayModelNumber
+    var serial: UInt32 = 0   // matches CGDisplaySerialNumber (often 0)
+}
+
 /// One external display reachable over DDC/CI via Apple Silicon's IOAVService.
 /// All I2C traffic for a display goes through `queue` so reads and writes never interleave.
 final class DDCService: @unchecked Sendable {
     private let service: IOAVService
     let queue: DispatchQueue
+    let identity: DisplayIdentity
 
     private let lock = NSLock()
     private var pending: [UInt8: UInt16] = [:]
@@ -43,8 +52,9 @@ final class DDCService: @unchecked Sendable {
     private static let dataAddress: UInt32 = 0x51   // host "source" address
     private static let destAddress: UInt8 = 0x6E    // 0x37 << 1, used in checksum
 
-    private init(service: IOAVService, index: Int) {
+    private init(service: IOAVService, identity: DisplayIdentity, index: Int) {
         self.service = service
+        self.identity = identity
         self.queue = DispatchQueue(label: "ddc.display.\(index)")
     }
 
@@ -62,9 +72,39 @@ final class DDCService: @unchecked Sendable {
             let location = IORegistryEntryCreateCFProperty(entry, "Location" as CFString, kCFAllocatorDefault, 0)?
                 .takeRetainedValue() as? String
             guard location == "External", let av = IOAVServiceCreateWithService(kCFAllocatorDefault, entry) else { continue }
-            result.append(DDCService(service: av, index: result.count))
+            result.append(DDCService(service: av, identity: identity(of: entry), index: result.count))
         }
         return result
+    }
+
+    /// The proxy's parent is named after its display port (e.g. "dispext0:dcpav-service-epic:0").
+    /// The port node of that name ("dispext0") hosts the framebuffer, which publishes "DisplayAttributes"
+    /// parsed from the attached monitor's EDID.
+    private static func identity(of proxy: io_registry_entry_t) -> DisplayIdentity {
+        var identity = DisplayIdentity()
+        var parent: io_registry_entry_t = 0
+        guard IORegistryEntryGetParentEntry(proxy, kIOServicePlane, &parent) == KERN_SUCCESS else { return identity }
+        var nameBuffer = [CChar](repeating: 0, count: 128)
+        IORegistryEntryGetName(parent, &nameBuffer)
+        IOObjectRelease(parent)
+        guard let port = String(cString: nameBuffer).split(separator: ":").first.map(String.init), !port.isEmpty else {
+            return identity
+        }
+        let node = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching(port))
+        guard node != 0 else { return identity }
+        defer { IOObjectRelease(node) }
+
+        guard let attributes = IORegistryEntrySearchCFProperty(
+                node, kIOServicePlane, "DisplayAttributes" as CFString, kCFAllocatorDefault,
+                IOOptionBits(kIORegistryIterateRecursively)) as? [String: Any],
+              let product = attributes["ProductAttributes"] as? [String: Any] else {
+            return identity
+        }
+        identity.name = product["ProductName"] as? String
+        identity.vendor = (product["LegacyManufacturerID"] as? NSNumber)?.uint32Value ?? 0
+        identity.product = (product["ProductID"] as? NSNumber)?.uint32Value ?? 0
+        identity.serial = (product["SerialNumber"] as? NSNumber)?.uint32Value ?? 0
+        return identity
     }
 
     // MARK: Reads (call on `queue`)

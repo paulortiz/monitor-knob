@@ -36,6 +36,10 @@ struct SettingsView: View {
                 Stepper(value: $state.stepPercent, in: 1...25) {
                     LabeledContent("Step per key press", value: "\(state.stepPercent)%")
                 }
+                Picker("Shortcuts adjust", selection: $state.targetMonitorUnderPointer) {
+                    Text("Monitor under the pointer").tag(true)
+                    Text("All external monitors").tag(false)
+                }
                 Toggle("Show on-screen indicator", isOn: $state.showOSD)
                 Toggle("Launch at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in
